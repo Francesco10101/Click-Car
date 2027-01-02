@@ -108,9 +108,9 @@
 <div class="modal-backdrop" id="report-modal" role="dialog" aria-modal="true" aria-label="Perizia veicolo"><div class="modal"><div class="modal-head"><h2>Perizia veicolo</h2><button class="close" onclick="closeModal('report-modal')" aria-label="Chiudi">×</button></div><div class="report" id="report-content"></div><div class="modal-foot">Documento dimostrativo: non certifica lo stato di alcun veicolo reale e non deve essere usato per decidere un acquisto.</div></div></div>
 
 <div class="modal-backdrop" id="account-modal" role="dialog" aria-modal="true" aria-label="Registrazione account"><div class="modal" style="max-width:620px"><div class="modal-head"><h2 id="account-heading">Crea il tuo account</h2><button class="close" onclick="closeModal('account-modal')" aria-label="Chiudi">×</button></div><div style="padding:20px 22px 24px">
-  <div class="report-alert">ANTEPRIMA NON OPERATIVA — la registrazione reale sarà collegata a un sistema sicuro dopo la configurazione del database. Non inserire dati personali reali in questa demo.</div>
+  <div class="report-alert" id="auth-status">Per attivare account reali è necessario completare prima il collegamento al database sicuro. Finché non viene configurato, non inserire dati personali reali.</div>
   <div class="tabs" style="margin-bottom:16px"><button type="button" class="tab active" id="signup-mode" onclick="setAccountMode('signup')">Registrati</button><button type="button" class="tab" id="login-mode" onclick="setAccountMode('login')">Accedi</button></div>
-  <form id="signup-form" onsubmit="submitDemoRegistration(event)">
+  <form id="signup-form" onsubmit="submitRegistration(event)">
     <h3 style="margin:0 0 6px;font-size:17px">Che tipo di account vuoi aprire?</h3>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:12px 0 17px">
       <button type="button" class="tab active" id="private-choice" onclick="setAccountType('private')">👤 Privato</button>
@@ -140,17 +140,19 @@
       <label>Ripeti password<input class="select" style="width:100%;margin-top:5px" name="password_confirm" type="password" minlength="10" autocomplete="new-password" required></label>
     </div>
     <label style="display:flex;gap:9px;align-items:flex-start;font-size:11px;color:var(--muted);margin:16px 0"><input type="checkbox" name="age_confirm" required style="margin-top:2px"> Confermo di avere almeno 18 anni e che i dati inseriti sono dimostrativi.</label>
-    <button class="btn btn-blue" style="width:100%" type="submit">Prova la registrazione</button>
+    <button class="btn btn-blue" style="width:100%" type="submit">Crea account</button>
   </form>
-  <form id="login-form" hidden onsubmit="submitDemoLogin(event)">
+  <form id="login-form" hidden onsubmit="submitLogin(event)">
     <label style="display:block;font-size:12px;font-weight:700;margin-bottom:12px">Email<input class="select" style="width:100%;margin-top:5px" name="login_email" type="email" autocomplete="email" required></label>
     <label style="display:block;font-size:12px;font-weight:700;margin-bottom:16px">Password<input class="select" style="width:100%;margin-top:5px" name="login_password" type="password" autocomplete="current-password" required></label>
-    <button class="btn btn-blue" style="width:100%" type="submit">Prova accesso</button>
+    <button class="btn btn-blue" style="width:100%" type="submit">Accedi</button>
   </form>
   <p class="bid-note" style="margin-top:15px">Prima dell'apertura al pubblico dovranno essere pubblicati informativa privacy, termini d'uso e regolamento delle aste. I dati vanno richiesti solo nella misura necessaria e prima della raccolta va resa l'informativa prevista.</p>
 </div></div></div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-config.js"></script>
 <script>
 const cars=[
 {id:1,category:"SUV / Crossover",auctionKind:"Con riserva",make:"Alfa Romeo",model:"Stelvio",version:"2.2 Turbo Diesel 180 CV AT8",year:2019,km:110400,fuel:"Diesel",gear:"Automatico",power:"132 kW / 180 CV",price:8900,bids:7,city:"Milano (MI)",img:"https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=1100&q=85",tag:"IN EVIDENZA",paint:"Grigio metallizzato",owners:"Dato dimostrativo",inspection:"Scheda demo 28/12/2026",body:"Buone condizioni generali",interior:"Normale usura d'uso",mechanical:"Non verificata in questa demo",damage:"Graffio lieve paraurti posteriore; segni da parcheggio su cerchio anteriore destro",tires:"Battistrada da misurare",docs:"Documenti da verificare prima di una vendita reale"},
@@ -181,12 +183,69 @@ function setAccountType(type){accountType=type;document.getElementById("private-
 function openRegistration(){document.getElementById("account-modal").classList.add("show");setAccountMode("signup");setAccountType("private")}
 function openLogin(){document.getElementById("account-modal").classList.add("show");setAccountMode("login")}
 function setAccountMode(mode){const signup=mode==="signup";document.getElementById("signup-mode").classList.toggle("active",signup);document.getElementById("login-mode").classList.toggle("active",!signup);document.getElementById("signup-form").hidden=!signup;document.getElementById("login-form").hidden=signup;document.getElementById("account-heading").textContent=signup?"Crea il tuo account":"Accedi"}
-function submitDemoRegistration(event){event.preventDefault();const form=event.currentTarget;if(form.elements.password.value.length<10){showToast("La password deve contenere almeno 10 caratteri.");return}if(form.elements.password.value!==form.elements.password_confirm.value){showToast("Le password non coincidono.");return}showToast("Modulo di registrazione verificato: non è stato creato alcun account e nessun dato è stato inviato.");form.reset();setAccountType("private")}
-function submitDemoLogin(event){event.preventDefault();showToast("Accesso demo: account non ancora collegati al database.")}
+let supabaseClient=null;
+let activeSession=null;
+function backendReady(){return !!(window.supabase&&window.CLICKCAR_SUPABASE_URL&&window.CLICKCAR_SUPABASE_ANON_KEY&&window.CLICKCAR_SUPABASE_URL.startsWith("https://")&&window.CLICKCAR_SUPABASE_ANON_KEY.length>20)}
+function initBackend(){
+ const status=document.getElementById("auth-status");
+ if(!backendReady()){if(status)status.textContent="ACCOUNT NON ANCORA ATTIVI — il collegamento al database deve essere completato. Non inserire dati personali reali.";return}
+ try{
+  supabaseClient=window.supabase.createClient(window.CLICKCAR_SUPABASE_URL,window.CLICKCAR_SUPABASE_ANON_KEY);
+  supabaseClient.auth.getSession().then(({data,error})=>{if(error)throw error;activeSession=data.session;refreshAccountUI()}).catch(()=>showToast("Non riesco a verificare la sessione. Riprova."));
+  supabaseClient.auth.onAuthStateChange((_event,session)=>{activeSession=session;refreshAccountUI()});
+  if(status)status.textContent="Collegamento al servizio account configurato. Usa la tua email per registrarti o accedere.";
+ }catch(e){if(status)status.textContent="Configurazione database non valida. Controllare URL e chiave pubblica."}
+}
+function refreshAccountUI(){
+ const actions=document.querySelector(".top-actions");if(!actions)return;
+ if(activeSession&&activeSession.user){
+  const email=activeSession.user.email||"Account";
+  actions.innerHTML='<span class="bid-note" style="font-weight:700">'+escapeHtml(email)+'</span><button class="btn btn-light" onclick="signOutUser()">Esci</button>';
+ }else{
+  actions.innerHTML='<button class="btn btn-light" onclick="openLogin()">Accedi</button><button class="btn btn-dark" onclick="openRegistration()">Registrati</button>';
+ }
+}
+function escapeHtml(value){return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function submitRegistration(event){
+ event.preventDefault();const form=event.currentTarget;
+ if(!supabaseClient){showToast("Registrazione non attiva: manca la configurazione del database.");return}
+ if(form.elements.password.value.length<10){showToast("La password deve contenere almeno 10 caratteri.");return}
+ if(form.elements.password.value!==form.elements.password_confirm.value){showToast("Le password non coincidono.");return}
+ const email=accountType==="private"?form.elements.private_email.value:form.elements.business_email.value;
+ const phone=accountType==="private"?form.elements.private_phone.value:form.elements.business_phone.value;
+ const profile=accountType==="private"?{
+  account_type:"private",first_name:form.elements.first_name.value.trim(),last_name:form.elements.last_name.value.trim(),phone
+ }:{
+  account_type:"business",company_name:form.elements.company_name.value.trim(),vat_number:form.elements.vat_number.value.trim(),contact_name:form.elements.contact_name.value.trim(),phone,pec:form.elements.pec.value.trim()||null
+ };
+ if(!email){showToast("Inserisci un indirizzo email valido.");return}
+ const button=form.querySelector('button[type="submit"]');button.disabled=true;button.textContent="Creazione account…";
+ try{
+  const {data,error}=await supabaseClient.auth.signUp({email,password:form.elements.password.value,options:{data:profile}});
+  if(error)throw error;
+  form.reset();setAccountType("private");closeModal("account-modal");
+  showToast(data.session?"Account creato. Sei entrato!":"Registrazione inviata: controlla la tua email per confermare l'account.");
+ }catch(e){showToast(e.message||"Errore durante la registrazione.")}
+ finally{button.disabled=false;button.textContent="Crea account"}
+}
+async function submitLogin(event){
+ event.preventDefault();const form=event.currentTarget;
+ if(!supabaseClient){showToast("Accesso non attivo: manca la configurazione del database.");return}
+ const button=form.querySelector('button[type="submit"]');button.disabled=true;button.textContent="Accesso…";
+ try{
+  const {error}=await supabaseClient.auth.signInWithPassword({email:form.elements.login_email.value,password:form.elements.login_password.value});
+  if(error)throw error;
+  closeModal("account-modal");form.reset();showToast("Accesso effettuato.");
+ }catch(e){showToast(e.message||"Email o password non corrette.")}
+ finally{button.disabled=false;button.textContent="Accedi"}
+}
+async function signOutUser(){if(!supabaseClient)return;const {error}=await supabaseClient.auth.signOut();if(error)showToast(error.message);else showToast("Sei uscito dal tuo account.")}
+
 
 function showToast(t){const el=document.getElementById("toast");el.textContent=t;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),2700)}
 document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));b.classList.add("active");currentTab=b.dataset.tab;render()}));
 document.getElementById("search").addEventListener("input",render);document.getElementById("fuel").addEventListener("change",render);document.getElementById("category").addEventListener("change",()=>{syncCategoryChips();render()});document.getElementById("auction-kind").addEventListener("change",render);document.getElementById("sort").addEventListener("change",render);
+initBackend();
 document.querySelectorAll(".modal-backdrop").forEach(m=>m.addEventListener("click",e=>{if(e.target===m)m.classList.remove("show")}));
 document.addEventListener("keydown",e=>{if(e.key==="Escape")document.querySelectorAll(".modal-backdrop").forEach(m=>m.classList.remove("show"))});
 function tick(){cars.forEach(c=>{const el=document.getElementById("timer-"+c.id);if(el)el.textContent=timeLeft(c.id)});if(currentCar){const el=document.getElementById("detail-timer");if(el)el.textContent=timeLeft(currentCar.id)}}
