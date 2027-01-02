@@ -85,6 +85,7 @@ begin
   if not found then raise exception 'Asta non trovata'; end if;
   if a.status <> 'live' or now() >= a.ends_at then raise exception 'Asta non attiva o già terminata'; end if;
   if new.user_id <> auth.uid() then raise exception 'Utente non autorizzato'; end if;
+  if a.created_by = new.user_id then raise exception 'Il venditore non può rilanciare sulla propria asta'; end if;
   if new.amount < a.current_price + 100 then raise exception 'Il rilancio minimo è di 100 euro'; end if;
   update public.auctions set current_price = new.amount where id = new.auction_id;
   return new;
@@ -104,6 +105,14 @@ create policy "profiles_read_own" on public.profiles for select to authenticated
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
 
+-- Permessi minimi: un utente può modificare i propri dati anagrafici,
+-- ma non può auto-assegnarsi i ruoli staff/admin.
+revoke all on public.profiles from anon;
+grant select on public.profiles to authenticated;
+revoke update on public.profiles from authenticated;
+grant update (first_name,last_name,company_name,vat_number,contact_name,phone,pec)
+  on public.profiles to authenticated;
+
 drop policy if exists "auctions_public_read" on public.auctions;
 create policy "auctions_public_read" on public.auctions for select to anon, authenticated using (status in ('scheduled','live','ended','awarded'));
 drop policy if exists "auctions_admin_manage" on public.auctions;
@@ -115,3 +124,10 @@ drop policy if exists "bids_read_authenticated" on public.bids;
 create policy "bids_read_authenticated" on public.bids for select to authenticated using (true);
 drop policy if exists "bids_insert_own" on public.bids;
 create policy "bids_insert_own" on public.bids for insert to authenticated with check (user_id = auth.uid());
+
+
+-- Permessi SQL coerenti con le policy RLS.
+grant select on public.auctions to anon, authenticated;
+grant insert, update, delete on public.auctions to authenticated;
+grant select, insert on public.bids to authenticated;
+revoke update, delete on public.bids from authenticated;
